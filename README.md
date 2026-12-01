@@ -1,38 +1,211 @@
-# Sales Savvy Backend
+# Sales Savvy — Backend
 
-Spring Boot REST API for Sales Savvy. Java 17+, Maven, and MySQL are required.
+The backend REST API for **Sales Savvy**, an e-commerce application. Built with **Java 17**, **Spring Boot 3**, **Spring Data JPA**, and **MySQL**, it provides services for authentication, product and category management, shopping carts, orders, and Razorpay payment processing.
 
-## Run locally
+**Frontend repository:** https://github.com/Mahadevswamy06/SalesSavvy-Frontend  
+**Live frontend:** https://salessavvy-frontend-nine.vercel.app/
 
-1. Create a MySQL database named `salessavvy`.
-2. Set the environment variables listed in `.env.example` in your IDE/run configuration. Spring Boot does **not** automatically read a `.env` file.
-3. Use local development values for `FRONTEND_ORIGIN` (`http://localhost:5174`) and `COOKIE_SECURE` (`false`).
-4. Run `./mvnw spring-boot:run` (Windows: `mvnw.cmd spring-boot:run`).
+## Overview
 
-The app listens on port `9090` by default.
+The backend follows a layered structure with REST controllers, service classes, JPA entities, and repositories. It connects the React frontend to the MySQL database and integrates Razorpay for payment order creation and verification.
 
-## Deployment configuration
+## Features
 
-Set these environment variables in the backend hosting provider:
+- REST APIs for products and categories
+- User login and logout
+- JWT-based authentication using an HTTP-only authentication cookie
+- Customer and administrator functionality
+- Cart and order management
+- Razorpay order creation and payment verification
+- MySQL persistence using Spring Data JPA and Hibernate
+- Configurable CORS and cookie settings for frontend integration
+- Product image handling
 
-- `DB_URL`: production JDBC URL, using the host/provider's private database connection where available.
-- `DB_USERNAME`, `DB_PASSWORD`: dedicated application database credentials (do not use MySQL root in production).
-- `JWT_SECRET`: unique, random secret at least 64 bytes long for HS512.
-- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`: credentials from the Razorpay dashboard. The secret belongs only on the backend.
-- `FRONTEND_ORIGIN`: exact deployed frontend origin, including `https://` and no path.
-- `COOKIE_SECURE=true` when using HTTPS.
-- `COOKIE_SAME_SITE`: usually `Lax` for same-site deployments; if frontend and backend are on different sites and cross-site cookies are required, configure `None` and `COOKIE_SECURE=true`.
-- `DDL_AUTO`: use `validate` in production after creating/updating the schema through reviewed migrations.
+## Technology Stack
 
-Do not commit real credentials. `.env.example` contains placeholders only and is documentation; it is not automatically loaded by Spring Boot.
+- **Java 17**
+- **Spring Boot 3.4.1**
+- **Spring Web** — REST API endpoints
+- **Spring Data JPA / Hibernate** — persistence and ORM
+- **MySQL** — relational database
+- **JJWT 0.11.5** — JWT support
+- **Razorpay Java SDK 1.4.8** — payment integration
+- **Maven** — dependency and build management
 
-## Database scripts
+## Project Structure
 
-The `database/` directory contains manual table/migration scripts for the existing schema. Review each script and back up production data before running a migration. Do not run migrations blindly against a live database.
+```text
+SalesSavvy-Backend/
+├── src/
+│   ├── main/
+│   │   ├── java/com/example/demo/
+│   │   │   ├── admincontrollers/  # Administrator endpoints
+│   │   │   ├── adminservices/     # Administrator business logic
+│   │   │   ├── config/            # Application configuration
+│   │   │   ├── controller/        # REST API controllers
+│   │   │   ├── dto/               # Request and response objects
+│   │   │   ├── entity/            # JPA entities
+│   │   │   ├── filter/            # Authentication filter
+│   │   │   ├── repository/        # Spring Data repositories
+│   │   │   └── service/           # Application business logic
+│   │   └── resources/
+│   │       └── application.properties
+│   └── test/
+├── database/                      # Database scripts, when present
+├── pom.xml
+├── mvnw
+└── Dockerfile
+```
 
-## Before production
+## Getting Started
 
-- Rotate credentials that were previously exposed in source files or repository history.
-- Confirm protected endpoints enforce authentication and role authorization.
-- Test login/logout cookies, CORS, checkout, payment verification, image uploads, and order flows over HTTPS.
-- Confirm database backups and user data are not in the public repository.
+### Prerequisites
+
+- Java 17 or later
+- MySQL Server
+- Maven (or use the included Maven Wrapper)
+- Razorpay account and API credentials for payment testing
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/Mahadevswamy06/SalesSavvy-Backend.git
+cd SalesSavvy-Backend
+```
+
+### 2. Create the database
+
+Create a MySQL database:
+
+```sql
+CREATE DATABASE salessavvy;
+```
+
+Ensure the database user has the required permissions. Review the project's database scripts and schema before applying changes to an existing database.
+
+### 3. Configure environment variables
+
+The application reads its configuration from environment variables referenced in `src/main/resources/application.properties`.
+
+Configure the following variables in your IDE run configuration, terminal environment, or deployment platform:
+
+| Variable | Purpose |
+|---|---|
+| `PORT` or `SERVER_PORT` | Application port; defaults to `9090` |
+| `DB_URL` | MySQL JDBC connection URL |
+| `DB_USERNAME` | Database username |
+| `DB_PASSWORD` | Database password |
+| `DDL_AUTO` | Hibernate schema-management setting |
+| `JWT_SECRET` | Secret used to sign JWTs |
+| `JWT_EXPIRATION` | JWT expiration configuration |
+| `RAZORPAY_KEY_ID` | Razorpay public Key ID |
+| `RAZORPAY_KEY_SECRET` | Razorpay private Key Secret |
+| `FRONTEND_ORIGIN` | Allowed frontend origin, e.g. `http://localhost:5174` |
+| `COOKIE_SECURE` | Whether the authentication cookie requires HTTPS |
+| `COOKIE_SAME_SITE` | SameSite policy for the authentication cookie |
+
+Example local configuration values (replace credentials and secrets with your own):
+
+```env
+SERVER_PORT=9090
+DB_URL=jdbc:mysql://localhost:3306/salessavvy
+DB_USERNAME=your_mysql_username
+DB_PASSWORD=your_mysql_password
+DDL_AUTO=update
+JWT_SECRET=replace_with_a_long_random_secret
+JWT_EXPIRATION=3600000
+RAZORPAY_KEY_ID=your_razorpay_key_id
+RAZORPAY_KEY_SECRET=your_razorpay_key_secret
+FRONTEND_ORIGIN=http://localhost:5174
+COOKIE_SECURE=false
+COOKIE_SAME_SITE=Lax
+```
+
+> Spring Boot does not automatically load a plain `.env` file. Set these variables in your operating system, IDE, or hosting provider. Do not commit real credentials.
+
+### 4. Run the application
+
+**Windows:**
+
+```bash
+mvnw.cmd spring-boot:run
+```
+
+**macOS / Linux:**
+
+```bash
+./mvnw spring-boot:run
+```
+
+The API runs at:
+
+```text
+http://localhost:9090
+```
+
+The API base path is:
+
+```text
+http://localhost:9090/api
+```
+
+## Main API Areas
+
+The controllers are organized around these API areas:
+
+| Area | Base path / controller mapping |
+|---|---|
+| Authentication | `/api/auth` |
+| Products | `/api/products` |
+| Categories | `/api/categories` |
+| Cart | `/api/cart` |
+| Orders | `/api/orders` |
+| Payments | `/api/payment` |
+| User account | `/api/users` |
+| Wishlist | `/api/wishlist` |
+| Administrator products | `/admin/products` |
+
+Refer to the controller classes for the supported HTTP methods, request payloads, and authorization requirements.
+
+## Frontend Integration
+
+Use the [Sales Savvy Frontend](https://github.com/Mahadevswamy06/SalesSavvy-Frontend) repository for the React application.
+
+For local development:
+
+- Frontend: `http://localhost:5174`
+- Backend: `http://localhost:9090`
+- Frontend API base URL: `http://localhost:9090/api`
+
+The backend CORS and cookie configuration must match the frontend origin. When deploying over HTTPS, configure secure cookies and the appropriate SameSite policy for the frontend/backend hosting domains.
+
+## Deployment
+
+The backend can be deployed to a Java-compatible hosting platform with access to a MySQL database.
+
+Before deploying:
+
+1. Configure all required environment variables in the hosting platform.
+2. Use a dedicated database user rather than the MySQL root account.
+3. Use a strong, unique JWT secret.
+4. Set `FRONTEND_ORIGIN` to the exact deployed frontend origin.
+5. Enable secure cookies when serving over HTTPS.
+6. Use a production-appropriate schema strategy, such as reviewed database migrations and Hibernate validation.
+7. Configure Razorpay credentials in the backend environment only.
+
+## Security Notes
+
+- Never commit database credentials, JWT secrets, or Razorpay private credentials.
+- Keep the Razorpay Key Secret on the backend; only the public Key ID belongs in the frontend configuration.
+- Use HTTPS in production.
+- Review authentication and role authorization on every protected endpoint.
+- Back up production data before applying database changes.
+- If credentials have ever been committed to Git history, rotate them; deleting them from the latest commit is not sufficient.
+
+## Related Repository
+
+- **Frontend:** https://github.com/Mahadevswamy06/SalesSavvy-Frontend
+
+---
+
+Developed as a full-stack e-commerce project.
