@@ -77,6 +77,42 @@ public class AdminProductService {
         productImageRepository.save(productImage);
     }
 
+    // Update an existing product and its primary image.
+    @Transactional
+    public void updateProduct(
+            Integer productId, String name, String description,
+            double price, int stock, int categoryId, String imageUrl) {
+
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("Product name is required");
+        if (description == null || description.isBlank()) throw new IllegalArgumentException("Description is required");
+        if (price < 0) throw new IllegalArgumentException("Price cannot be negative");
+        if (stock < 0) throw new IllegalArgumentException("Stock cannot be negative");
+
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("Product not found: " + productId));
+        Category category = categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new IllegalArgumentException("Category not found: " + categoryId));
+
+        product.setName(name.trim());
+        product.setDescription(description.trim());
+        product.setPrice(BigDecimal.valueOf(price));
+        product.setStock(stock);
+        product.setCategory(category);
+        product.setUpdatedAt(LocalDateTime.now());
+        productRepository.save(product);
+
+        if (imageUrl != null && !imageUrl.isBlank()) {
+            List<ProductImage> images = productImageRepository.findByProduct_ProductId(productId);
+            if (images.isEmpty()) {
+                productImageRepository.save(new ProductImage(product, imageUrl.trim()));
+            } else {
+                ProductImage primary = images.get(0);
+                primary.setImageUrl(imageUrl.trim());
+                productImageRepository.save(primary);
+            }
+        }
+    }
+
     // Add multiple products in one request
     @Transactional
     public void addMultipleProducts(
