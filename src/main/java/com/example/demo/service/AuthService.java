@@ -5,6 +5,8 @@ import java.util.Date;
 import java.util.Optional;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -59,18 +61,27 @@ public class AuthService {
     }
 
     public void saveToken(User user, String token) {
-        jwtTokenRepository.save(new JWTToken(user, token,
-                LocalDateTime.now().plusNanos(jwtExpiration * 1_000_000)));
+        jwtTokenRepository.save(new JWTToken(user, tokenHash(token),
+                LocalDateTime.now().plusNanos(Math.multiplyExact(jwtExpiration, 1_000_000L))));
     }
 
     public void logout(User user) {
         if (user != null) jwtTokenRepository.deleteByUserId(user.getUserId());
     }
 
+    private String tokenHash(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to hash session token", e);
+        }
+    }
+
     public boolean validateToken(String token) {
         try {
             Jwts.parserBuilder().setSigningKey(signingKey).build().parseClaimsJws(token);
-            Optional<JWTToken> stored = jwtTokenRepository.findByToken(token);
+            Optional<JWTToken> stored = jwtTokenRepository.findByToken(tokenHash(token));
             return stored.isPresent() && stored.get().getExpiresAt().isAfter(LocalDateTime.now());
         } catch (Exception ignored) {
             return false;
