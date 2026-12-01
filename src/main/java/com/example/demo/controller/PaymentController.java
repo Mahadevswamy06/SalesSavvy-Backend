@@ -39,7 +39,8 @@ public class PaymentController {
                 shipping.put(field, value == null ? null : value.toString().trim());
             }
             String paymentChoice = body.get("paymentMethod") == null ? null : body.get("paymentMethod").toString();
-            String razorpayOrderId = paymentService.createOrder(user.getUserId(), totalAmount, shipping, paymentChoice);
+            String couponCode = body.get("couponCode") == null ? null : body.get("couponCode").toString();
+            String razorpayOrderId = paymentService.createOrder(user.getUserId(), totalAmount, shipping, paymentChoice, couponCode);
             return ResponseEntity.ok(razorpayOrderId);
         } catch (RazorpayException e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "Razorpay could not create the order. Check backend Razorpay credentials."));
