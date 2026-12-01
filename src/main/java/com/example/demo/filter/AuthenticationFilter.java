@@ -4,12 +4,8 @@ import com.example.demo.entity.Role;
 import com.example.demo.entity.User;
 import com.example.demo.repository.UserRepository;
 import com.example.demo.service.AuthService;
-import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.ServletRequest;
-import jakarta.servlet.ServletResponse;
-import jakarta.servlet.annotation.WebFilter;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -17,18 +13,17 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
 
-@WebFilter(urlPatterns = {"/api/*", "/admin/*"})
-public class AuthenticationFilter implements Filter {
-    private static final Logger logger = LoggerFactory.getLogger(AuthenticationFilter.class);
+@Component
+public class AuthenticationFilter extends OncePerRequestFilter {
     private final AuthService authService;
     private final UserRepository userRepository;
     private final String allowedOrigin;
 
     public AuthenticationFilter(AuthService authService, UserRepository userRepository,
-                                 @Value("${FRONTEND_ORIGIN:http://localhost:5174}") String allowedOrigin) {
+            @Value("${FRONTEND_ORIGIN:http://localhost:5174}") String allowedOrigin) {
         this.authService = authService;
         this.userRepository = userRepository;
         this.allowedOrigin = allowedOrigin;
@@ -41,20 +36,18 @@ public class AuthenticationFilter implements Filter {
     }
 
     private boolean isPublic(String uri, String method) {
-        return ("POST".equalsIgnoreCase(method) &&
-                (uri.equals("/api/users/register") || uri.equals("/api/auth/login")))
+        return ("POST".equalsIgnoreCase(method)
+                && (uri.equals("/api/users/register") || uri.equals("/api/auth/login")))
                 || isPublicCatalogRead(uri, method);
     }
 
     @Override
-    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
-            throws IOException, ServletException {
-        HttpServletRequest req = (HttpServletRequest) request;
-        HttpServletResponse res = (HttpServletResponse) response;
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+            throws ServletException, IOException {
         String uri = req.getRequestURI();
         String method = req.getMethod();
-
         String origin = req.getHeader("Origin");
+
         if (origin != null && !allowedOrigin.equals(origin)) {
             res.sendError(HttpServletResponse.SC_FORBIDDEN, "Origin not allowed");
             return;
@@ -77,8 +70,6 @@ public class AuthenticationFilter implements Filter {
             return;
         }
 
-        // Cookie-authenticated state changes require both the exact trusted Origin
-        // and a non-simple custom header, providing a CSRF barrier.
         boolean safeMethod = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
         if (!safeMethod && !isPublic(uri, method)) {
             if (!allowedOrigin.equals(origin)
@@ -89,15 +80,14 @@ public class AuthenticationFilter implements Filter {
         }
 
         if (isPublic(uri, method)) {
-            chain.doFilter(request, response);
+            chain.doFilter(req, res);
             return;
         }
 
         String token = null;
         Cookie[] cookies = req.getCookies();
         if (cookies != null) {
-            token = Arrays.stream(cookies)
-                    .filter(cookie -> "authToken".equals(cookie.getName()))
+            token = Arrays.stream(cookies).filter(cookie -> "authToken".equals(cookie.getName()))
                     .map(Cookie::getValue).findFirst().orElse(null);
         }
         if (token == null || !authService.validateToken(token)) {
@@ -126,6 +116,6 @@ public class AuthenticationFilter implements Filter {
         }
 
         req.setAttribute("authenticatedUser", user);
-        chain.doFilter(request, response);
+        chain.doFilter(req, res);
     }
 }
