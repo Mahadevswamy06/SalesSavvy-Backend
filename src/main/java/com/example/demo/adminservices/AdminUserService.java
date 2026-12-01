@@ -10,9 +10,11 @@ import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
 import java.util.Optional;
 import java.util.List;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 @Service
 public class AdminUserService {
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 	 private final UserRepository userRepository;
 	    private final JWTTokenRepository jwtTokenRepository;
 
@@ -59,6 +61,28 @@ public class AdminUserService {
 
 	        // Save updated user
 	        return userRepository.save(existingUser);
+    }
+
+    @Transactional
+    public User createUser(String username, String email, String rawPassword, String role) {
+        if (username == null || username.isBlank()) throw new IllegalArgumentException("Username is required");
+        if (email == null || email.isBlank()) throw new IllegalArgumentException("Email is required");
+        if (rawPassword == null || rawPassword.length() < 8) throw new IllegalArgumentException("Password must contain at least 8 characters");
+        if (userRepository.findByUsername(username.trim()).isPresent()) throw new IllegalArgumentException("Username is already in use");
+        if (userRepository.findByEmail(email.trim()).isPresent()) throw new IllegalArgumentException("Email is already in use");
+
+        Role assignedRole;
+        try { assignedRole = role == null || role.isBlank() ? Role.CUSTOMER : Role.valueOf(role); }
+        catch (IllegalArgumentException e) { throw new IllegalArgumentException("Invalid role"); }
+
+        User user = new User();
+        user.setUsername(username.trim());
+        user.setEmail(email.trim());
+        user.setPassword(passwordEncoder.encode(rawPassword));
+        user.setRole(assignedRole);
+        user.setCreatedAt(java.time.LocalDateTime.now());
+        user.setUpdatedAt(java.time.LocalDateTime.now());
+        return userRepository.save(user);
     }
 
     public List<User> getAllUsers() {
