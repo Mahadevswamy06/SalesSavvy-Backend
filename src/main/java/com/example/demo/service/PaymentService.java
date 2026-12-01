@@ -40,9 +40,22 @@ public class PaymentService {
         validateShipping(shipping);
 
         // Never trust the browser's subtotal. Recalculate it from current database prices and cart quantities.
-        BigDecimal serverTotal = cartItems.stream()
+        BigDecimal subtotal = cartItems.stream()
                 .map(item -> item.getProduct().getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.ZERO) > 0 && subtotal.compareTo(new BigDecimal("999")) < 0
+                ? new BigDecimal("99.00") : BigDecimal.ZERO;
+        BigDecimal tax = subtotal.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal discount = BigDecimal.ZERO;
+        if ("SAVVY10".equalsIgnoreCase(couponCode)) {
+            discount = subtotal.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+        } else if ("WELCOME50".equalsIgnoreCase(couponCode)) {
+            discount = subtotal.min(new BigDecimal("50.00"));
+        } else if (couponCode != null && !couponCode.isBlank()) {
+            throw new IllegalArgumentException("Coupon is invalid or expired");
+        }
+        BigDecimal serverTotal = subtotal.add(shippingFee).add(tax).subtract(discount).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
         if (clientAmount == null || clientAmount.compareTo(serverTotal) != 0)
             throw new IllegalArgumentException("Cart total changed. Refresh your cart and try again.");
         if (serverTotal.compareTo(BigDecimal.ZERO) <= 0)
