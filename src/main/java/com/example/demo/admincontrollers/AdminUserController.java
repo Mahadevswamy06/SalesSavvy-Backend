@@ -21,6 +21,20 @@ public class AdminUserController {
         this.adminUserService = adminUserService;
     }
 
+    @PostMapping("/create")
+    public ResponseEntity<?> createUser(@RequestBody Map<String, Object> body) {
+        try {
+            User created = adminUserService.createUser(
+                    (String) body.get("username"),
+                    (String) body.get("email"),
+                    (String) body.get("password"),
+                    (String) body.get("role"));
+            return ResponseEntity.status(HttpStatus.CREATED).body(safeUser(created));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
     @GetMapping("/all")
     public ResponseEntity<List<Map<String, Object>>> getAllUsers() {
         return ResponseEntity.ok(adminUserService.getAllUsers().stream().map(this::safeUser).toList());
