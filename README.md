@@ -14,6 +14,10 @@ The backend follows a layered structure with REST controllers, service classes, 
 - REST APIs for products and categories
 - User login and logout
 - JWT-based authentication using an HTTP-only authentication cookie
+- Hashed session-token storage in the database
+- Trusted-origin and custom-header CSRF checks for state-changing requests
+- Server-side cart total calculation and Razorpay payment amount/status verification
+- Password-change session revocation
 - Customer and administrator functionality
 - Cart and order management
 - Razorpay order creation and payment verification
@@ -101,8 +105,8 @@ Configure the following variables in your IDE run configuration, terminal enviro
 | `RAZORPAY_KEY_ID` | Razorpay public Key ID |
 | `RAZORPAY_KEY_SECRET` | Razorpay private Key Secret |
 | `FRONTEND_ORIGIN` | Allowed frontend origin, e.g. `http://localhost:5174` |
-| `COOKIE_SECURE` | Whether the authentication cookie requires HTTPS |
-| `COOKIE_SAME_SITE` | SameSite policy for the authentication cookie |
+| `COOKIE_SECURE` | Whether the authentication cookie requires HTTPS; set `true` in production |
+| `COOKIE_SAME_SITE` | SameSite policy; use `None` with `COOKIE_SECURE=true` when frontend and API are on different sites |
 
 Example local configuration values (replace credentials and secrets with your own):
 
@@ -177,7 +181,7 @@ For local development:
 - Backend: `http://localhost:9090`
 - Frontend API base URL: `http://localhost:9090/api`
 
-The backend CORS and cookie configuration must match the frontend origin. When deploying over HTTPS, configure secure cookies and the appropriate SameSite policy for the frontend/backend hosting domains.
+The backend CORS and cookie configuration must match the frontend origin exactly. For separate production sites such as Vercel and Render, set `COOKIE_SECURE=true` and `COOKIE_SAME_SITE=None`; HTTPS is required. The backend also requires the exact configured origin and the `X-Requested-With: XMLHttpRequest` header for state-changing authenticated requests.
 
 ## Deployment
 

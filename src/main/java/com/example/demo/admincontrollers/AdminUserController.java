@@ -1,55 +1,47 @@
-// Admin Controller for Modify User functionality
 package com.example.demo.admincontrollers;
+
 import com.example.demo.entity.User;
 import com.example.demo.adminservices.AdminUserService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/admin/user")
 public class AdminUserController {
     private final AdminUserService adminUserService;
-    public AdminUserController(AdminUserService adminUserService) {
-        this.adminUserService = adminUserService;
-    }
+    public AdminUserController(AdminUserService adminUserService) { this.adminUserService = adminUserService; }
 
     @PutMapping("/modify")
-    public ResponseEntity<?> modifyUser(@RequestBody Map<String, Object> userRequest) {
-    	 try {
-             Integer userId = (Integer) userRequest.get("userId");
-             String username = (String) userRequest.get("username");
-             String email = (String) userRequest.get("email");
-             String role = (String) userRequest.get("role");
-             User updatedUser = adminUserService.modifyUser(userId, username, email, role);
-             Map<String, Object> response = new HashMap<>();
-             response.put("userId", updatedUser.getUserId());
-             response.put("username", updatedUser.getUsername());
-             response.put("email", updatedUser.getEmail());
-             response.put("role", updatedUser.getRole().name());
-             response.put("createdAt", updatedUser.getCreatedAt());
-             response.put("updatedAt", updatedUser.getUpdatedAt());
-             return ResponseEntity.status(HttpStatus.OK).body(response);
-         } catch (IllegalArgumentException e) {
-             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
-         } catch (Exception e) {
-             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Something went wrong");
-         }
+    public ResponseEntity<?> modifyUser(@RequestBody Map<String, Object> body) {
+        try {
+            Integer id = Integer.valueOf(body.get("userId").toString());
+            User user = adminUserService.modifyUser(id, (String) body.get("username"),
+                    (String) body.get("email"), (String) body.get("role"));
+            return ResponseEntity.ok(safeUser(user));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", "Unable to update user"));
+        }
     }
 
     @GetMapping("/getbyid")
-    public ResponseEntity<?> getUserById(@RequestBody Map<String, Integer> userRequest) {
-    	 try {
-             Integer userId = userRequest.get("userId");
-             User user = adminUserService.getUserById(userId);
-             return ResponseEntity.status(HttpStatus.OK).body(user);
-         } catch (IllegalArgumentException e) {
-             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
-         } catch (Exception e) {
-             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Something went wrong");
-         }
-     }
+    public ResponseEntity<?> getUserById(@RequestParam Integer userId) {
+        try { return ResponseEntity.ok(safeUser(adminUserService.getUserById(userId))); }
+        catch (IllegalArgumentException e) { return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage())); }
+    }
+
+    private Map<String, Object> safeUser(User user) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("userId", user.getUserId());
+        result.put("username", user.getUsername());
+        result.put("email", user.getEmail());
+        result.put("role", user.getRole().name());
+        result.put("createdAt", user.getCreatedAt());
+        result.put("updatedAt", user.getUpdatedAt());
+        return result;
+    }
 }

@@ -1,230 +1,121 @@
-
 package com.example.demo.filter;
 
 import com.example.demo.entity.Role;
 import com.example.demo.entity.User;
 import com.example.demo.repository.UserRepository;
 import com.example.demo.service.AuthService;
-
-import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.ServletRequest;
-import jakarta.servlet.ServletResponse;
-import jakarta.servlet.annotation.WebFilter;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-@WebFilter(urlPatterns = {"/api/*", "/admin/*"})
-public class AuthenticationFilter implements Filter {
-
-    private static final Logger logger =
-            LoggerFactory.getLogger(AuthenticationFilter.class);
-
+@Component
+public class AuthenticationFilter extends OncePerRequestFilter {
     private final AuthService authService;
     private final UserRepository userRepository;
+    private final String allowedOrigin;
 
-    private static final String ALLOWED_ORIGIN =
-            System.getenv().getOrDefault(
-                    "FRONTEND_ORIGIN",
-                    "http://localhost:5174"
-            );
-
-    private static final String[] UNAUTHENTICATED_PATHS = {
-            "/api/users/register",
-            "/api/auth/login"
-    };
-
-    public AuthenticationFilter(
-            AuthService authService,
-            UserRepository userRepository) {
-
+    public AuthenticationFilter(AuthService authService, UserRepository userRepository,
+            @Value("${FRONTEND_ORIGIN:http://localhost:5174}") String allowedOrigin) {
         this.authService = authService;
         this.userRepository = userRepository;
-
-        logger.info("AuthenticationFilter initialized");
+        this.allowedOrigin = allowedOrigin;
     }
 
-    private boolean isPublicCatalogPath(String uri) {
-        return uri.equals("/api/products")
-                || uri.matches("/api/products/[0-9]+")
-                || uri.equals("/api/categories")
-                || uri.matches("/api/categories/[0-9]+");
+    private boolean isPublicCatalogRead(String uri, String method) {
+        if (!"GET".equalsIgnoreCase(method)) return false;
+        return uri.equals("/api/products") || uri.matches("/api/products/[0-9]+")
+                || uri.equals("/api/categories") || uri.matches("/api/categories/[0-9]+");
+    }
+
+    private boolean isPublic(String uri, String method) {
+        return ("POST".equalsIgnoreCase(method)
+                && (uri.equals("/api/users/register") || uri.equals("/api/auth/login")))
+                || isPublicCatalogRead(uri, method);
     }
 
     @Override
-    public void doFilter(
-            ServletRequest request,
-            ServletResponse response,
-            FilterChain chain)
-            throws IOException, ServletException {
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+            throws ServletException, IOException {
+        String uri = req.getRequestURI();
+        String method = req.getMethod();
+        String origin = req.getHeader("Origin");
 
-        executeFilterLogic(request, response, chain);
-    }
+        if (origin != null && !allowedOrigin.equals(origin)) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "Origin not allowed");
+            return;
+        }
 
-    private void executeFilterLogic(
-            ServletRequest request,
-            ServletResponse response,
-            FilterChain chain)
-            throws IOException, ServletException {
+        if (origin != null) {
+            res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+            res.setHeader("Vary", "Origin");
+            res.setHeader("Access-Control-Allow-Credentials", "true");
+            res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+            res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Requested-With");
+        }
 
-        HttpServletRequest httpRequest = (HttpServletRequest) request;
-        HttpServletResponse httpResponse = (HttpServletResponse) response;
-
-        String requestURI = httpRequest.getRequestURI();
-        String method = httpRequest.getMethod();
-
-        logger.info("Request: {} {}", method, requestURI);
-
-        // Handle CORS preflight requests.
         if ("OPTIONS".equalsIgnoreCase(method)) {
-            setCORSHeaders(httpResponse);
+            if (origin == null || !allowedOrigin.equals(origin)) {
+                res.sendError(HttpServletResponse.SC_FORBIDDEN, "CORS origin required");
+                return;
+            }
+            res.setStatus(HttpServletResponse.SC_NO_CONTENT);
             return;
         }
 
-        // Public login, registration, and catalog browsing.
-        if (Arrays.asList(UNAUTHENTICATED_PATHS).contains(requestURI)
-                || isPublicCatalogPath(requestURI)) {
+        boolean safeMethod = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
+        if (!safeMethod && !isPublic(uri, method)) {
+            if (!allowedOrigin.equals(origin)
+                    || !"XMLHttpRequest".equals(req.getHeader("X-Requested-With"))) {
+                res.sendError(HttpServletResponse.SC_FORBIDDEN, "CSRF validation failed");
+                return;
+            }
+        }
 
-            chain.doFilter(request, response);
+        if (isPublic(uri, method)) {
+            chain.doFilter(req, res);
             return;
         }
 
-        // Require a valid authentication token.
-        String token = getAuthTokenFromCookies(httpRequest);
-
-        if (token == null || !authService.validateToken(token)) {
-            sendErrorResponse(
-                    httpResponse,
-                    HttpServletResponse.SC_UNAUTHORIZED,
-                    "Unauthorized: Invalid or missing token"
-            );
-            return;
-        }
-
-        // Find the user associated with the token.
-        String username = authService.extractUsername(token);
-
-        Optional<User> userOptional =
-                userRepository.findByUsername(username);
-
-        if (userOptional.isEmpty()) {
-            sendErrorResponse(
-                    httpResponse,
-                    HttpServletResponse.SC_UNAUTHORIZED,
-                    "Unauthorized: User not found"
-            );
-            return;
-        }
-
-        User authenticatedUser = userOptional.get();
-        Role role = authenticatedUser.getRole();
-
-        logger.info(
-                "Authenticated User: {}, Role: {}",
-                authenticatedUser.getUsername(),
-                role
-        );
-
-        // Identify administrator-only endpoints.
-        boolean adminApiPath =
-                requestURI.startsWith("/admin/")
-                || requestURI.startsWith("/api/admin/");
-
-        boolean productImageUpload =
-                requestURI.matches(
-                        "/api/products/[0-9]+/color-image"
-                );
-
-        // Only administrators can use admin endpoints or upload
-        // product color images.
-        if ((adminApiPath || productImageUpload)
-                && role != Role.ADMIN) {
-
-            sendErrorResponse(
-                    httpResponse,
-                    HttpServletResponse.SC_FORBIDDEN,
-                    "Forbidden: Admin access required"
-            );
-            return;
-        }
-
-        // Other protected API endpoints require a customer role.
-        if (requestURI.startsWith("/api/")
-                && !adminApiPath
-                && !productImageUpload
-                && role != Role.CUSTOMER) {
-
-            sendErrorResponse(
-                    httpResponse,
-                    HttpServletResponse.SC_FORBIDDEN,
-                    "Forbidden: Customer access required"
-            );
-            return;
-        }
-
-        // Make the authenticated user available to controllers.
-        httpRequest.setAttribute(
-                "authenticatedUser",
-                authenticatedUser
-        );
-
-        chain.doFilter(request, response);
-    }
-
-    private void setCORSHeaders(HttpServletResponse response) {
-        response.setHeader(
-                "Access-Control-Allow-Origin",
-                ALLOWED_ORIGIN
-        );
-        response.setHeader(
-                "Access-Control-Allow-Methods",
-                "GET, POST, PUT, DELETE, OPTIONS"
-        );
-        response.setHeader(
-                "Access-Control-Allow-Headers",
-                "Content-Type, Authorization"
-        );
-        response.setHeader(
-                "Access-Control-Allow-Credentials",
-                "true"
-        );
-
-        response.setStatus(HttpServletResponse.SC_OK);
-    }
-
-    private void sendErrorResponse(
-            HttpServletResponse response,
-            int statusCode,
-            String message) throws IOException {
-
-        response.setStatus(statusCode);
-        response.setContentType("text/plain");
-        response.getWriter().write(message);
-    }
-
-    private String getAuthTokenFromCookies(
-            HttpServletRequest request) {
-
-        Cookie[] cookies = request.getCookies();
-
+        String token = null;
+        Cookie[] cookies = req.getCookies();
         if (cookies != null) {
-            return Arrays.stream(cookies)
-                    .filter(cookie ->
-                            "authToken".equals(cookie.getName()))
-                    .map(Cookie::getValue)
-                    .findFirst()
-                    .orElse(null);
+            token = Arrays.stream(cookies).filter(cookie -> "authToken".equals(cookie.getName()))
+                    .map(Cookie::getValue).findFirst().orElse(null);
+        }
+        if (token == null || !authService.validateToken(token)) {
+            res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized");
+            return;
         }
 
-        return null;
+        String username = authService.extractUsername(token);
+        Optional<User> found = userRepository.findByUsername(username);
+        if (found.isEmpty()) {
+            res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized");
+            return;
+        }
+
+        User user = found.get();
+        boolean adminPath = uri.startsWith("/admin/") || uri.startsWith("/api/admin/");
+        boolean adminImageUpload = uri.matches("/api/products/[0-9]+/color-image");
+        if ((adminPath || adminImageUpload) && user.getRole() != Role.ADMIN) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "Administrator access required");
+            return;
+        }
+        if (uri.startsWith("/api/") && !adminPath && !adminImageUpload
+                && user.getRole() != Role.CUSTOMER && user.getRole() != Role.ADMIN) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied");
+            return;
+        }
+
+        req.setAttribute("authenticatedUser", user);
+        chain.doFilter(req, res);
     }
 }

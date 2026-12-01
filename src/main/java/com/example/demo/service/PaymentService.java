@@ -13,7 +13,6 @@ import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -22,49 +21,59 @@ import java.util.Map;
 
 @Service
 public class PaymentService {
-    @Value("${razorpay.key_id}")
-    private String razorpayKeyId;
-
-    @Value("${razorpay.key_secret}")
-    private String razorpayKeySecret;
-
+    @Value("${razorpay.key_id}") private String razorpayKeyId;
+    @Value("${razorpay.key_secret}") private String razorpayKeySecret;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final CartRepository cartRepository;
 
-    public PaymentService(OrderRepository orderRepository, OrderItemRepository orderItemRepository,
-                          CartRepository cartRepository) {
+    public PaymentService(OrderRepository orderRepository, OrderItemRepository orderItemRepository, CartRepository cartRepository) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartRepository = cartRepository;
     }
 
-    /** Creates a Razorpay order and stores the pending order, address, payment choice and line items. */
     @Transactional
-    public String createOrder(int userId, BigDecimal totalAmount, Map<String, String> shipping, String paymentChoice)
-            throws RazorpayException {
-        if (totalAmount == null || totalAmount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Order total must be greater than zero");
-        }
-
+    public String createOrder(int userId, BigDecimal clientAmount, Map<String, String> shipping, String paymentChoice, String couponCode) throws RazorpayException {
         List<CartItem> cartItems = cartRepository.findCartItemsWithProductDetails(userId);
-        if (cartItems.isEmpty()) {
-            throw new IllegalArgumentException("Your cart is empty. Add products before checkout.");
-        }
+        if (cartItems.isEmpty()) throw new IllegalArgumentException("Your cart is empty. Add products before checkout.");
         validateShipping(shipping);
 
-        RazorpayClient razorpayClient = new RazorpayClient(razorpayKeyId, razorpayKeySecret);
-        JSONObject orderRequest = new JSONObject();
-        orderRequest.put("amount", totalAmount.multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.HALF_UP).intValueExact());
-        orderRequest.put("currency", "INR");
-        orderRequest.put("receipt", "ss_" + System.currentTimeMillis());
-        com.razorpay.Order razorpayOrder = razorpayClient.orders.create(orderRequest);
-        String razorpayOrderId = razorpayOrder.get("id");
+        // Never trust the browser's subtotal. Recalculate it from current database prices and cart quantities.
+        BigDecimal subtotal = cartItems.stream()
+                .map(item -> item.getProduct().getPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal shippingFee = subtotal.compareTo(BigDecimal.ZERO) > 0 && subtotal.compareTo(new BigDecimal("999")) < 0
+                ? new BigDecimal("99.00") : BigDecimal.ZERO;
+        BigDecimal tax = subtotal.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal discount = BigDecimal.ZERO;
+        if ("SAVVY10".equalsIgnoreCase(couponCode)) {
+            discount = subtotal.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+        } else if ("WELCOME50".equalsIgnoreCase(couponCode)) {
+            discount = subtotal.min(new BigDecimal("50.00"));
+        } else if (couponCode != null && !couponCode.isBlank()) {
+            throw new IllegalArgumentException("Coupon is invalid or expired");
+        }
+        BigDecimal serverTotal = subtotal.add(shippingFee).add(tax).subtract(discount).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        if (clientAmount == null || clientAmount.compareTo(serverTotal) != 0)
+            throw new IllegalArgumentException("Cart total changed. Refresh your cart and try again.");
+        if (serverTotal.compareTo(BigDecimal.ZERO) <= 0)
+            throw new IllegalArgumentException("Order total must be greater than zero");
+
+        int amountPaise = serverTotal.multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.UNNECESSARY).intValueExact();
+        RazorpayClient client = new RazorpayClient(razorpayKeyId, razorpayKeySecret);
+        JSONObject request = new JSONObject();
+        request.put("amount", amountPaise);
+        request.put("currency", "INR");
+        request.put("receipt", "ss_" + java.util.UUID.randomUUID());
+        com.razorpay.Order razorpayOrder = client.orders.create(request);
+        String orderId = razorpayOrder.get("id");
 
         Order order = new Order();
-        order.setOrderId(razorpayOrderId);
+        order.setOrderId(orderId);
         order.setUserId(userId);
-        order.setTotalAmount(totalAmount.setScale(2, RoundingMode.HALF_UP));
+        order.setTotalAmount(serverTotal);
         order.setStatus(OrderStatus.PENDING);
         order.setPaymentMethod(normalizePaymentChoice(paymentChoice));
         order.setShippingName(shipping.get("fullName"));
@@ -78,70 +87,60 @@ public class PaymentService {
         order.setUpdatedAt(LocalDateTime.now());
         orderRepository.save(order);
 
-        // Snapshot the cart at checkout, so order details remain even after the cart is cleared.
-        for (CartItem cartItem : cartItems) {
-            BigDecimal price = cartItem.getProduct().getPrice();
+        for (CartItem item : cartItems) {
             OrderItem orderItem = new OrderItem();
+            BigDecimal price = item.getProduct().getPrice();
             orderItem.setOrder(order);
-            orderItem.setProductId(cartItem.getProduct().getProductId());
-            orderItem.setQuantity(cartItem.getQuantity());
+            orderItem.setProductId(item.getProduct().getProductId());
+            orderItem.setQuantity(item.getQuantity());
             orderItem.setPricePerUnit(price);
-            orderItem.setTotalPrice(price.multiply(BigDecimal.valueOf(cartItem.getQuantity())).setScale(2, RoundingMode.HALF_UP));
+            orderItem.setTotalPrice(price.multiply(BigDecimal.valueOf(item.getQuantity())).setScale(2, RoundingMode.HALF_UP));
             orderItemRepository.save(orderItem);
         }
-        return razorpayOrderId;
+        return orderId;
     }
 
     @Transactional
-    public boolean verifyPayment(String razorpayOrderId, String razorpayPaymentId, String razorpaySignature, int userId) {
+    public boolean verifyPayment(String orderId, String paymentId, String signature, int userId) {
         try {
-            if (isBlank(razorpayOrderId) || isBlank(razorpayPaymentId) || isBlank(razorpaySignature)) return false;
-            Order order = orderRepository.findById(razorpayOrderId).orElse(null);
+            if (isBlank(orderId) || isBlank(paymentId) || isBlank(signature)) return false;
+            Order order = orderRepository.findById(orderId).orElse(null);
             if (order == null || order.getUserId() != userId) return false;
-            if (order.getStatus() == OrderStatus.SUCCESS) return true; // Idempotent retry.
+            if (order.getStatus() == OrderStatus.SUCCESS) return true;
             if (order.getStatus() != OrderStatus.PENDING) return false;
-
             JSONObject attributes = new JSONObject();
-            attributes.put("razorpay_order_id", razorpayOrderId);
-            attributes.put("razorpay_payment_id", razorpayPaymentId);
-            attributes.put("razorpay_signature", razorpaySignature);
+            attributes.put("razorpay_order_id", orderId);
+            attributes.put("razorpay_payment_id", paymentId);
+            attributes.put("razorpay_signature", signature);
             if (!com.razorpay.Utils.verifyPaymentSignature(attributes, razorpayKeySecret)) return false;
 
-            // Save the actual payment instrument returned by Razorpay, not only the UI preference.
-            try {
-                RazorpayClient client = new RazorpayClient(razorpayKeyId, razorpayKeySecret);
-                com.razorpay.Payment payment = client.payments.fetch(razorpayPaymentId);
-                String actualMethod = payment.get("method");
-                if (!isBlank(actualMethod)) order.setPaymentMethod("RAZORPAY_" + actualMethod.toUpperCase());
-            } catch (Exception ignored) {
-                // Signature verification is authoritative; keep the user's Razorpay preference if lookup fails.
-            }
-
+            RazorpayClient client = new RazorpayClient(razorpayKeyId, razorpayKeySecret);
+            com.razorpay.Payment payment = client.payments.fetch(paymentId);
+            if (!orderId.equals(payment.get("order_id"))) return false;
+            String status = payment.get("status");
+            if (!"captured".equalsIgnoreCase(status)) return false;
+            Object amountValue = payment.get("amount");
+            if (amountValue == null || new BigDecimal(amountValue.toString()).compareTo(
+                    order.getTotalAmount().multiply(BigDecimal.valueOf(100))) != 0) return false;
+            String method = payment.get("method");
+            if (!isBlank(method)) order.setPaymentMethod("RAZORPAY_" + method.toUpperCase());
             order.setStatus(OrderStatus.SUCCESS);
             order.setUpdatedAt(LocalDateTime.now());
             orderRepository.save(order);
             cartRepository.deleteAllCartItemsByUserId(userId);
             return true;
-        } catch (Exception e) {
+        } catch (Exception ignored) {
             return false;
         }
     }
 
     private void validateShipping(Map<String, String> shipping) {
         String[] required = {"fullName", "phone", "email", "address", "city", "state", "pincode"};
-        for (String field : required) {
-            if (shipping.get(field) == null || shipping.get(field).trim().isEmpty()) {
-                throw new IllegalArgumentException("Delivery field is required: " + field);
-            }
-        }
-        if (!shipping.get("phone").matches("[0-9+() -]{10,16}")) {
-            throw new IllegalArgumentException("Enter a valid phone number");
-        }
-        if (!shipping.get("pincode").matches("[0-9]{6}")) {
-            throw new IllegalArgumentException("Enter a valid 6-digit PIN code");
-        }
+        for (String field : required) if (shipping.get(field) == null || shipping.get(field).trim().isEmpty())
+            throw new IllegalArgumentException("Delivery field is required: " + field);
+        if (!shipping.get("phone").matches("[0-9+() -]{10,16}")) throw new IllegalArgumentException("Enter a valid phone number");
+        if (!shipping.get("pincode").matches("[0-9]{6}")) throw new IllegalArgumentException("Enter a valid 6-digit PIN code");
     }
-
     private String normalizePaymentChoice(String choice) {
         if (choice == null || choice.isBlank()) return "RAZORPAY";
         String value = choice.trim().toUpperCase();
@@ -149,6 +148,5 @@ public class PaymentService {
         if (value.equals("CARD")) return "RAZORPAY_CARD";
         return "RAZORPAY";
     }
-
     private boolean isBlank(String value) { return value == null || value.isBlank(); }
 }
