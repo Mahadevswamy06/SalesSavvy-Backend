@@ -9,6 +9,7 @@ import jakarta.transaction.Transactional;
 
 import org.springframework.stereotype.Service;
 import java.util.Optional;
+import java.util.List;
 
 @Service
 public class AdminUserService {
@@ -49,6 +50,28 @@ public class AdminUserService {
 
 	        // Save updated user
 	        return userRepository.save(existingUser);
+    }
+
+    public List<User> getAllUsers() {
+        return userRepository.findAll();
+    }
+
+    @Transactional
+    public void deleteUser(Integer userId, Integer requestingAdminId) {
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        if (target.getUserId().equals(requestingAdminId)) {
+            throw new IllegalArgumentException("You cannot delete your own administrator account");
+        }
+        if (target.getRole() == Role.ADMIN) {
+            long adminCount = userRepository.findAll().stream()
+                    .filter(user -> user.getRole() == Role.ADMIN).count();
+            if (adminCount <= 1) {
+                throw new IllegalArgumentException("The last administrator account cannot be deleted");
+            }
+        }
+        jwtTokenRepository.deleteByUserId(userId);
+        userRepository.delete(target);
     }
 
     public User getUserById(Integer userId) {
