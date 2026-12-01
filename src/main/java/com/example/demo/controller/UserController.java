@@ -3,6 +3,7 @@ package com.example.demo.controller;
 import com.example.demo.entity.Role;
 import com.example.demo.entity.User;
 import com.example.demo.repository.UserRepository;
+import com.example.demo.repository.JWTTokenRepository;
 import com.example.demo.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -18,10 +19,12 @@ import java.util.Map;
 public class UserController {
     private final UserService userService;
     private final UserRepository userRepository;
+    private final JWTTokenRepository jwtTokenRepository;
 
-    public UserController(UserService userService, UserRepository userRepository) {
+    public UserController(UserService userService, UserRepository userRepository, JWTTokenRepository jwtTokenRepository) {
         this.userService = userService;
         this.userRepository = userRepository;
+        this.jwtTokenRepository = jwtTokenRepository;
     }
 
     @PostMapping("/register")
@@ -93,6 +96,8 @@ public class UserController {
         if (!newPassword.equals(confirmPassword)) return ResponseEntity.badRequest().body(Map.of("error", "New password and confirmation do not match"));
         user.setPassword(encoder.encode(newPassword));
         user.setUpdatedAt(LocalDateTime.now());
+        // Revoke every active session after a password change.
+        jwtTokenRepository.deleteByUserId(user.getUserId());
         userRepository.save(user);
         return ResponseEntity.ok(Map.of("message", "Password changed successfully"));
     }
