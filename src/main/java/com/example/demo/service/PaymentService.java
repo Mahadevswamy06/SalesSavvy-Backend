@@ -34,7 +34,7 @@ public class PaymentService {
     }
 
     @Transactional
-    public String createOrder(int userId, BigDecimal clientAmount, Map<String, String> shipping, String paymentChoice) throws RazorpayException {
+    public String createOrder(int userId, BigDecimal clientAmount, Map<String, String> shipping, String paymentChoice, String couponCode) throws RazorpayException {
         List<CartItem> cartItems = cartRepository.findCartItemsWithProductDetails(userId);
         if (cartItems.isEmpty()) throw new IllegalArgumentException("Your cart is empty. Add products before checkout.");
         validateShipping(shipping);
