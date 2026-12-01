@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/admin/user")
+@RequestMapping({"/admin/user", "/api/admin/user"})
 public class AdminUserController {
     private final AdminUserService adminUserService;
     public AdminUserController(AdminUserService adminUserService) { this.adminUserService = adminUserService; }
