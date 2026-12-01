@@ -11,7 +11,7 @@ import com.example.demo.adminservices.AdminCategoryService;
 import com.example.demo.entity.Category;
 
 @RestController
-@RequestMapping("/admin/categories")
+@RequestMapping({"/admin/categories", "/api/admin/categories"})
 public class AdminCategoryController {
 
     private final AdminCategoryService adminCategoryService;
