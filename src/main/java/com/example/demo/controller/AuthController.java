@@ -1,84 +1,71 @@
 package com.example.demo.controller;
 
-import java.util.HashMap;
 import java.util.Map;
-
-import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
+import org.springframework.web.bind.annotation.*;
 import com.example.demo.dto.LoginRequest;
 import com.example.demo.entity.User;
 import com.example.demo.service.AuthService;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 @RestController
 @CrossOrigin(origins = "${FRONTEND_ORIGIN:http://localhost:5174}", allowCredentials = "true")
 @RequestMapping("/api/auth")
-
 public class AuthController {
     private final AuthService authService;
+    private final long jwtExpiration;
+    private final boolean cookieSecure;
+    private final String cookieSameSite;
 
-    @Value("${cookie.secure:false}")
-    private boolean cookieSecure;
-
-    @Value("${cookie.same-site:Lax}")
-    private String cookieSameSite;
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService,
+            @Value("${jwt.expiration:3600000}") long jwtExpiration,
+            @Value("${cookie.secure:false}") boolean cookieSecure,
+            @Value("${cookie.same-site:Lax}") String cookieSameSite) {
         this.authService = authService;
+        this.jwtExpiration = jwtExpiration;
+        this.cookieSecure = cookieSecure;
+        this.cookieSameSite = cookieSameSite;
+        if (!"Lax".equalsIgnoreCase(cookieSameSite)
+                && !"Strict".equalsIgnoreCase(cookieSameSite)
+                && !"None".equalsIgnoreCase(cookieSameSite)) {
+            throw new IllegalArgumentException("COOKIE_SAME_SITE must be Lax, Strict, or None");
+        }
+        if ("None".equalsIgnoreCase(cookieSameSite) && !cookieSecure) {
+            throw new IllegalArgumentException("SameSite=None requires COOKIE_SECURE=true");
+        }
+        if (jwtExpiration <= 0) throw new IllegalArgumentException("JWT_EXPIRATION must be positive");
     }
 
-    
+    private String cookie(String value, long maxAgeSeconds) {
+        return "authToken=" + value + "; HttpOnly; Path=/; Max-Age=" + maxAgeSeconds
+                + "; SameSite=" + cookieSameSite + (cookieSecure ? "; Secure" : "");
+    }
+
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest loginRequest, HttpServletResponse response) {
         try {
-            User user = authService.authenticate(loginRequest.getUsername(), loginRequest.getPassword());
+            if (loginRequest.getUsername() == null || loginRequest.getPassword() == null
+                    || loginRequest.getUsername().isBlank() || loginRequest.getPassword().isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Username and password are required"));
+            }
+            User user = authService.authenticate(loginRequest.getUsername().trim(), loginRequest.getPassword());
             String token = authService.generateToken(user);
-
-            String secureAttribute = cookieSecure ? "; Secure" : "";
-            response.addHeader("Set-Cookie",
-                    String.format("authToken=%s; HttpOnly; Path=/; Max-Age=3600; SameSite=%s%s",
-                            token, cookieSameSite, secureAttribute));
-
-            
-            Map<String, Object> responseBody = new HashMap<>();
-            responseBody.put("message", "Login successful");
-            responseBody.put("userId", user.getUserId());
-            responseBody.put("username", user.getUsername());
-            responseBody.put("role", user.getRole().name());
-
-            return ResponseEntity.ok(responseBody);
-            
-        } 
-        catch (RuntimeException e) 
-        {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", e.getMessage()));
-        }
-    }
-
-    
-    @PostMapping("/logout")
-    public ResponseEntity<Map<String, String>> logout(HttpServletRequest request,HttpServletResponse response) {
-        try {
-        	User user=(User) request.getAttribute("authenticatedUser");
-            authService.logout(user);
-            response.addHeader("Set-Cookie", "authToken=; HttpOnly; Path=/; Max-Age=0; SameSite="
-                    + cookieSameSite + (cookieSecure ? "; Secure" : ""));
-            Map<String, String> responseBody = new HashMap<>();
-            responseBody.put("message", "Logout successful");
-            return ResponseEntity.ok(responseBody);
+            response.addHeader("Set-Cookie", cookie(token, jwtExpiration / 1000));
+            return ResponseEntity.ok(Map.of("message", "Login successful", "userId", user.getUserId(),
+                    "username", user.getUsername(), "role", user.getRole().name()));
         } catch (RuntimeException e) {
-            Map<String, String> errorResponse = new HashMap<>();
-            errorResponse.put("message", "Logout failed");
-            return ResponseEntity.status(500).body(errorResponse);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid username or password"));
         }
     }
-    
+
+    @PostMapping("/logout")
+    public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse response) {
+        User user = (User) request.getAttribute("authenticatedUser");
+        if (user != null) authService.logout(user);
+        response.addHeader("Set-Cookie", cookie("", 0));
+        return ResponseEntity.ok(Map.of("message", "Logout successful"));
+    }
 }
