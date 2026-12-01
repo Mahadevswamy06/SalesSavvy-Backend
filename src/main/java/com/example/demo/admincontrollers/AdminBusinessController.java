@@ -9,7 +9,7 @@ import java.time.LocalDate;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/admin/business")
+@RequestMapping({"/admin/business", "/api/admin/business"})
 public class AdminBusinessController {
 
     private final AdminBusinessService adminBusinessService;
