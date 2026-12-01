@@ -38,12 +38,21 @@ public class AdminUserService {
 	            existingUser.setEmail(email);
 	        }
 	        if (role != null && !role.isEmpty()) {
-	            try {
-	                existingUser.setRole(Role.valueOf(role));
-	            } catch (IllegalArgumentException e) {
-	                throw new IllegalArgumentException("Invalid role: " + role);
-	            }
-	        }
+                try {
+                    Role requestedRole = Role.valueOf(role);
+                    if (existingUser.getRole() == Role.ADMIN && requestedRole != Role.ADMIN) {
+                        long adminCount = userRepository.findAll().stream()
+                                .filter(user -> user.getRole() == Role.ADMIN).count();
+                        if (adminCount <= 1) {
+                            throw new IllegalArgumentException("The last administrator role cannot be removed");
+                        }
+                    }
+                    existingUser.setRole(requestedRole);
+                } catch (IllegalArgumentException e) {
+                    if (e.getMessage() != null && e.getMessage().startsWith("The last administrator")) throw e;
+                    throw new IllegalArgumentException("Invalid role: " + role);
+                }
+            }
 
 	        // Delete associated JWT tokens
 	        jwtTokenRepository.deleteByUserId(userId);
